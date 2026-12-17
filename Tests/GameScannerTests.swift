@@ -128,4 +128,33 @@ struct GameScannerTests {
         #expect(results.count == 1)
         #expect(results.first?.title == "Metroid")
     }
+
+    @Test("Merges games across multiple directories and dedupes overlapping roots")
+    func scansMultipleDirectories() throws {
+        let rootA = try makeTempDir()
+        let rootB = try makeTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: rootA)
+            try? FileManager.default.removeItem(at: rootB)
+        }
+
+        try createAppBundle(
+            in: rootA,
+            folderName: "Mario",
+            plist: ["CFBundleDisplayName": "Mario", "DMTitleID": "010000000000000A"]
+        )
+        try createAppBundle(
+            in: rootB,
+            folderName: "Zelda",
+            plist: ["CFBundleDisplayName": "Zelda", "DMTitleID": "010000000000000B"]
+        )
+
+        let config = LauncherConfig(gamesDir: [rootA.path, rootB.path], onlyNxnative: true)
+        let results = GameScanner.scan(config: config)
+        #expect(results.map(\.title) == ["Mario", "Zelda"])
+
+        // Scanning the same root twice must not produce duplicate entries.
+        let overlapping = LauncherConfig(gamesDir: [rootA.path, rootA.path], onlyNxnative: true)
+        #expect(GameScanner.scan(config: overlapping).map(\.title) == ["Mario"])
+    }
 }

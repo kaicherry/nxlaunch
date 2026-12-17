@@ -237,6 +237,12 @@ struct LauncherConfig: Codable {
     static let compileBundleID = "com.nxcompile.app"
     static let compileAppName = "nxCompile.app"
 
+    // The hold stepper's range and step; the runtime's own default (HQ_HOLD_S) sits inside the range.
+    static let homeQuitHoldMinSeconds = 0.5
+    static let homeQuitHoldMaxSeconds = 3.0
+    static let homeQuitHoldStepSeconds = 0.5
+    static let homeQuitHoldDefaultSeconds = 2.0
+
     var gamesDir: [String]
     var onlyNxnative: Bool
     var soundsEnabled: Bool
@@ -245,6 +251,8 @@ struct LauncherConfig: Codable {
     var batteryDisplayMode: BatteryDisplayMode
     var returnChordMode: ReturnChordMode
     var pauseGameInBackground: Bool
+    var homeQuitHoldEnabled: Bool
+    var homeQuitHoldSeconds: Double
     var fullscreen: Bool
     var backgroundStyle: LauncherBackgroundStyle
     var onlineMetadataEnabled: Bool
@@ -264,6 +272,8 @@ struct LauncherConfig: Codable {
         case batteryDisplayMode = "battery_display_mode"
         case returnChordMode = "return_chord_mode"
         case pauseGameInBackground = "pause_game_in_background"
+        case homeQuitHoldEnabled = "home_quit_hold"
+        case homeQuitHoldSeconds = "home_quit_hold_s"
         case fullscreen
         case backgroundStyle = "background_style"
         case onlineMetadataEnabled = "online_metadata_enabled"
@@ -288,6 +298,8 @@ struct LauncherConfig: Codable {
         batteryDisplayMode: .battery,
         returnChordMode: .startSelect,
         pauseGameInBackground: false,
+        homeQuitHoldEnabled: true,
+        homeQuitHoldSeconds: homeQuitHoldDefaultSeconds,
         fullscreen: true,
         backgroundStyle: .dynamic,
         onlineMetadataEnabled: true,
@@ -308,6 +320,8 @@ struct LauncherConfig: Codable {
         batteryDisplayMode: BatteryDisplayMode = .battery,
         returnChordMode: ReturnChordMode = .startSelect,
         pauseGameInBackground: Bool = false,
+        homeQuitHoldEnabled: Bool = true,
+        homeQuitHoldSeconds: Double = LauncherConfig.homeQuitHoldDefaultSeconds,
         fullscreen: Bool = true,
         backgroundStyle: LauncherBackgroundStyle = .dynamic,
         onlineMetadataEnabled: Bool = true,
@@ -326,6 +340,8 @@ struct LauncherConfig: Codable {
         self.batteryDisplayMode = batteryDisplayMode
         self.returnChordMode = returnChordMode
         self.pauseGameInBackground = pauseGameInBackground
+        self.homeQuitHoldEnabled = homeQuitHoldEnabled
+        self.homeQuitHoldSeconds = homeQuitHoldSeconds
         self.fullscreen = fullscreen
         self.backgroundStyle = backgroundStyle
         self.onlineMetadataEnabled = onlineMetadataEnabled
@@ -358,6 +374,11 @@ struct LauncherConfig: Codable {
             try container.decodeIfPresent(ReturnChordMode.self, forKey: .returnChordMode) ?? .startSelect
         pauseGameInBackground =
             try container.decodeIfPresent(Bool.self, forKey: .pauseGameInBackground) ?? false
+        homeQuitHoldEnabled = try container.decodeIfPresent(Bool.self, forKey: .homeQuitHoldEnabled) ?? true
+        homeQuitHoldSeconds = try Self.clampedHomeQuitHoldSeconds(
+            container.decodeIfPresent(Double.self, forKey: .homeQuitHoldSeconds)
+                ?? Self.homeQuitHoldDefaultSeconds
+        )
         fullscreen = try container.decodeIfPresent(Bool.self, forKey: .fullscreen) ?? true
         backgroundStyle =
             try container.decodeIfPresent(LauncherBackgroundStyle.self, forKey: .backgroundStyle)
@@ -466,14 +487,34 @@ struct LauncherConfig: Codable {
         return "/Applications"
     }
 
+    /// Resolves a stored entry to an absolute path: the sentinel maps to the nxCompile output, tildes to home.
+    static func resolvedPath(for raw: String) -> String {
+        let resolved =
+            raw == compileSentinel
+                ? (nxCompileGamesDir() ?? "/Applications")
+                : raw
+        return (resolved as NSString).expandingTildeInPath
+    }
+
     func expandedDirectories() -> [URL] {
-        gamesDir.map { raw in
-            let resolved =
-                raw == Self.compileSentinel
-                    ? (Self.nxCompileGamesDir() ?? "/Applications")
-                    : raw
-            let expanded = (resolved as NSString).expandingTildeInPath
-            return URL(fileURLWithPath: expanded, isDirectory: true)
-        }
+        gamesDir.map { URL(fileURLWithPath: Self.resolvedPath(for: $0), isDirectory: true) }
+    }
+
+    /// Appends unless an existing entry resolves to the same location — sentinel and tilde forms hide duplicates.
+    mutating func addDirectory(_ raw: String) {
+        let resolved = Self.resolvedPath(for: raw)
+        guard !gamesDir.contains(where: { Self.resolvedPath(for: $0) == resolved }) else { return }
+        gamesDir.append(raw)
+    }
+
+    /// Out-of-range indices are ignored; an empty list is a supported state the empty-state view covers.
+    mutating func removeDirectory(at index: Int) {
+        guard gamesDir.indices.contains(index) else { return }
+        gamesDir.remove(at: index)
+    }
+
+    /// Clamps a configured hold into the stepper range, because the config file is hand-editable.
+    static func clampedHomeQuitHoldSeconds(_ seconds: Double) -> Double {
+        min(max(seconds, homeQuitHoldMinSeconds), homeQuitHoldMaxSeconds)
     }
 }

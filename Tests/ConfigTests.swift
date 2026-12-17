@@ -164,6 +164,62 @@ struct ConfigTests {
         #expect(expanded[1].path == "/Applications/Games")
     }
 
+    @Test("addDirectory dedupes by resolved path and removeDirectory guards indices")
+    func directoryAddRemove() {
+        var config = LauncherConfig(gamesDir: ["~/Games"], onlyNxnative: true)
+
+        config.addDirectory("/Applications/Games")
+        #expect(config.gamesDir == ["~/Games", "/Applications/Games"])
+
+        // "~/Games" and the absolute home path resolve to the same directory, so the second add is dropped.
+        let homeGames = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Games", isDirectory: true).path
+        config.addDirectory(homeGames)
+        #expect(config.gamesDir == ["~/Games", "/Applications/Games"])
+
+        config.removeDirectory(at: 0)
+        #expect(config.gamesDir == ["/Applications/Games"])
+        config.removeDirectory(at: 5)
+        #expect(config.gamesDir == ["/Applications/Games"])
+        config.removeDirectory(at: 0)
+        #expect(config.gamesDir.isEmpty)
+        #expect(config.expandedDirectories().isEmpty)
+    }
+
+    @Test("Home-quit hold round-trips, clamps out-of-range values, and cycles within its range")
+    func homeQuitHoldConfig() throws {
+        var config = LauncherConfig.defaultConfig
+        config.homeQuitHoldEnabled = false
+        config.homeQuitHoldSeconds = 1.5
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(LauncherConfig.self, from: data)
+        #expect(decoded.homeQuitHoldEnabled == false)
+        #expect(decoded.homeQuitHoldSeconds == 1.5)
+
+        let highJson = #"{"home_quit_hold_s": 99.0}"#
+        let high = try #require(highJson.data(using: .utf8))
+        #expect(try JSONDecoder().decode(LauncherConfig.self, from: high).homeQuitHoldSeconds
+            == LauncherConfig.homeQuitHoldMaxSeconds)
+        let lowJson = #"{"home_quit_hold_s": 0.05}"#
+        let low = try #require(lowJson.data(using: .utf8))
+        #expect(try JSONDecoder().decode(LauncherConfig.self, from: low).homeQuitHoldSeconds
+            == LauncherConfig.homeQuitHoldMinSeconds)
+
+        config.homeQuitHoldSeconds = LauncherConfig.homeQuitHoldMaxSeconds
+        var lastCustom: String?
+        _ = SettingsConfigController.cycle(
+            row: .homeQuitHoldSeconds, step: 1, isRepeat: false, config: &config, lastCustomGamesDir: &lastCustom
+        )
+        #expect(config.homeQuitHoldSeconds == LauncherConfig.homeQuitHoldMaxSeconds, "the top end blocks")
+        _ = SettingsConfigController.cycle(
+            row: .homeQuitHoldSeconds, step: -1, isRepeat: false, config: &config, lastCustomGamesDir: &lastCustom
+        )
+        #expect(config.homeQuitHoldSeconds == LauncherConfig.homeQuitHoldMaxSeconds - LauncherConfig.homeQuitHoldStepSeconds)
+        config.homeQuitHoldEnabled = true
+        _ = SettingsConfigController.toggle(row: .homeQuitHold, config: &config)
+        #expect(config.homeQuitHoldEnabled == false)
+    }
+
     @Test("nxCompile bundle ID is com.nxcompile.app and resolves custom gamesRootPath")
     func nxCompileDefaultsResolution() throws {
         #expect(LauncherConfig.compileBundleID == "com.nxcompile.app")

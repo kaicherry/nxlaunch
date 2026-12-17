@@ -7,6 +7,7 @@ final class OverlayPresentationCoordinator {
     private(set) var isGameOptionsOpen = false
     private(set) var isOnboardingOpen = false
     private(set) var isFolderPickerOpen = false
+    private(set) var isLibraryFoldersOpen = false
 
     func setQuitPrompt(
         _ open: Bool,
@@ -107,6 +108,24 @@ final class OverlayPresentationCoordinator {
             )
         } else {
             folderPickerView.dismiss()
+        }
+    }
+
+    func setLibraryFoldersOpen(
+        _ open: Bool,
+        config: LauncherConfig,
+        controllerStatus: ControllerStatus,
+        libraryFoldersView: LibraryFoldersView
+    ) {
+        guard open != isLibraryFoldersOpen else { return }
+        isLibraryFoldersOpen = open
+        if open {
+            CursorActivity.clearAllHoverStates()
+            SoundFX.play(.open)
+            Haptics.play(.tick)
+            libraryFoldersView.present(config: config, controllerStatus: controllerStatus)
+        } else {
+            libraryFoldersView.dismiss()
         }
     }
 }

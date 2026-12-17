@@ -59,6 +59,9 @@ final class GameLauncher {
     var onLaunchFailed: ((String) -> Void)?
     var onCancelledLaunchAborted: (() -> Void)?
 
+    /// The environment the runtime reads at startup (the home-quit hold); unset or empty adds nothing.
+    var launchEnvProvider: (() -> [String: String])?
+
     var isLaunchingProcess: Bool {
         isLaunching
     }
@@ -102,6 +105,7 @@ final class GameLauncher {
             guard let self else { return }
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
+            var environment = launchEnvProvider?() ?? [:]
             if fullscreenDirect {
                 config.arguments = ["--no-launcher"]
                 let override = await Task.detached(priority: .userInitiated) {
@@ -109,8 +113,11 @@ final class GameLauncher {
                 }.value
                 guard !Task.isCancelled, isLaunching else { return }
                 if override == nil {
-                    config.environment = ["DM_FULLSCREEN": "1"]
+                    environment["DM_FULLSCREEN"] = "1"
                 }
+            }
+            if !environment.isEmpty {
+                config.environment = environment
             }
             do {
                 let app = try await openApplication(game.appURL, config)

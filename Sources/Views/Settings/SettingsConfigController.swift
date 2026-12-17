@@ -13,6 +13,7 @@ enum SettingsConfigController {
             header: "LIBRARY",
             items: [
                 "Games Folder",
+                "Library Folders",
                 "nxnative Games Only",
                 "Online Game Info",
                 "Rescan Library",
@@ -51,6 +52,14 @@ enum SettingsConfigController {
                 "UI Sounds",
                 "Controller Haptics",
                 "Controller Battery Display",
+            ]
+        ),
+        SectionSpec(
+            tab: .controllers,
+            header: "ADVANCED",
+            items: [
+                "Hold Home to Quit",
+                "Home Hold Duration",
             ]
         ),
     ]
@@ -117,10 +126,18 @@ enum SettingsConfigController {
                 config.gamesDir = [presets[0]]
             }
             return (true, .check)
-        case .rescanLibrary:
+        case .rescanLibrary, .libraryFolders:
             return nil
+        case .homeQuitHoldSeconds:
+            guard !isRepeat else { return nil }
+            let next = LauncherConfig.clampedHomeQuitHoldSeconds(
+                config.homeQuitHoldSeconds + Double(step) * LauncherConfig.homeQuitHoldStepSeconds
+            )
+            guard next != config.homeQuitHoldSeconds else { return (false, .blocked) }
+            config.homeQuitHoldSeconds = next
+            return (true, .check)
         case .onlyNxnative, .onlineMetadata, .pauseGameInBackground, .fullscreen, .heroBackdrop,
-             .keepScreenAwake, .soundsEnabled, .hapticsEnabled:
+             .keepScreenAwake, .soundsEnabled, .hapticsEnabled, .homeQuitHold:
             return toggle(row: row, config: &config)
         case .showBatteryPercentage:
             config.batteryDisplayMode = config.batteryDisplayMode.cycled(by: step)
@@ -166,6 +183,9 @@ enum SettingsConfigController {
             }
             config.pauseGameInBackground.toggle()
             return (false, config.pauseGameInBackground ? .toggleOn : .toggleOff)
+        case .homeQuitHold:
+            config.homeQuitHoldEnabled.toggle()
+            return (false, config.homeQuitHoldEnabled ? .toggleOn : .toggleOff)
         case .soundsEnabled:
             config.soundsEnabled.toggle()
             SoundFX.isEnabled = config.soundsEnabled
@@ -183,8 +203,8 @@ enum SettingsConfigController {
         case .fullscreen:
             config.fullscreen.toggle()
             return (false, config.fullscreen ? .toggleOn : .toggleOff)
-        case .gamesDir, .rescanLibrary, .returnChordMode, .backgroundStyle, .screensaverTimeout,
-             .screensaverStyle, .showBatteryPercentage:
+        case .gamesDir, .libraryFolders, .rescanLibrary, .returnChordMode, .backgroundStyle, .screensaverTimeout,
+             .screensaverStyle, .showBatteryPercentage, .homeQuitHoldSeconds:
             return nil
         }
     }

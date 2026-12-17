@@ -55,9 +55,14 @@ final class ControllerInput {
     var onPageDown: (() -> Void)?
     var onMenu: (() -> Void)?
     var onReturnChord: (() -> Void)?
+    var onHomeQuitHold: (() -> Void)?
+    var onHomeHoldStarted: (() -> Void)?
+    var onHomeHoldEnded: (() -> Void)?
     var onStatusChanged: ((ControllerStatus) -> Void)?
     var onConnectionEvent: ((Bool) -> Void)?
     var returnChordMode: ReturnChordMode = .startSelect
+    var homeQuitHoldEnabled = true
+    var homeQuitHoldSeconds = 2.0
 
     private var isPaused = false
     private var isBackgroundChordOnly = false
@@ -67,6 +72,7 @@ final class ControllerInput {
     private var activeDirection: NavDirection?
     private var repeatTask: Task<Void, Never>?
     private var homePressStartedAt: Date?
+    private var homeHoldQuitTask: Task<Void, Never>?
     private var batteryObservations: [ObjectIdentifier: [NSKeyValueObservation]] = [:]
 
     private var wasAPressed = false
@@ -86,6 +92,7 @@ final class ControllerInput {
 
     deinit {
         repeatTask?.cancel()
+        homeHoldQuitTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -151,6 +158,7 @@ final class ControllerInput {
         wasMenuPressed = false
         wasLeftThumbstickPressed = false
         wasReturnChordPressed = false
+        cancelHomeHoldQuit()
         homePressStartedAt = nil
     }
 
@@ -335,6 +343,8 @@ final class ControllerInput {
         guard let gp = controller.extendedGamepad else { return }
         let key = ObjectIdentifier(controller)
         attachedControllerIDs.insert(key)
+        // Claim Home for this session: without it macOS takes the button and the hold-to-quit never sees a press.
+        controller.physicalInputProfile.buttons[GCInputButtonHome]?.preferredSystemGestureState = .disabled
         gp.valueChangedHandler = { [weak self] gamepad, _ in
             Task { @MainActor [weak self] in
                 self?.handleGamepad(gamepad)
@@ -364,23 +374,47 @@ final class ControllerInput {
 
     private func handleHomeButtonChanged(pressed: Bool, gamepad gp: GCExtendedGamepad) {
         guard !isPaused else { return }
-        if returnChordMode == .home, isBackgroundChordOnly {
-            if pressed {
-                if homePressStartedAt == nil {
-                    homePressStartedAt = Date()
-                }
+        if pressed {
+            if homePressStartedAt == nil {
+                homePressStartedAt = Date()
+            }
+            scheduleHomeHoldQuit()
+            onHomeHoldStarted?()
+            if returnChordMode == .home, isBackgroundChordOnly {
                 wasReturnChordPressed = true
-            } else {
+            }
+        } else {
+            cancelHomeHoldQuit()
+            let heldSeconds = homePressStartedAt.map { Date().timeIntervalSince($0) } ?? 0
+            homePressStartedAt = nil
+            onHomeHoldEnded?()
+            if returnChordMode == .home, isBackgroundChordOnly {
                 wasReturnChordPressed = false
-                let heldSeconds = homePressStartedAt.map { Date().timeIntervalSince($0) } ?? 0
-                homePressStartedAt = nil
                 if heldSeconds < 0.5 {
                     onReturnChord?()
                 }
             }
-            return
         }
-        handleGamepad(gp)
+        if !(returnChordMode == .home && isBackgroundChordOnly) {
+            handleGamepad(gp)
+        }
+    }
+
+    /// The hold quits the game at the configured duration; releasing before then cancels it, so a short press does nothing.
+    private func scheduleHomeHoldQuit() {
+        cancelHomeHoldQuit()
+        guard homeQuitHoldEnabled else { return }
+        let seconds = homeQuitHoldSeconds
+        homeHoldQuitTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled, let self, homePressStartedAt != nil else { return }
+            onHomeQuitHold?()
+        }
+    }
+
+    private func cancelHomeHoldQuit() {
+        homeHoldQuitTask?.cancel()
+        homeHoldQuitTask = nil
     }
 
     private func handleGamepad(_ gp: GCExtendedGamepad) {
