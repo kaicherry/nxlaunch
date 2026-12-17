@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, InputRouterDelegate {
     var gameOptionsView: GameOptionsView!
     var onboardingView: OnboardingView!
     var folderPickerView: FolderPickerView!
+    var libraryFoldersView: LibraryFoldersView!
     var screensaverView: ScreensaverView!
 
     private var config = LauncherConfig.loadOrCreate()
@@ -21,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, InputRouterDelegate {
     private let midGameSession = MidGameSessionCoordinator()
     private let windowPresentation = WindowPresentationCoordinator()
     private let overlayPresentation = OverlayPresentationCoordinator()
+    private let homeQuitHoldOverlay = HomeQuitHoldOverlay()
     private var inputRouter: InputRouter!
 
     var isQuitPromptOpen: Bool {
@@ -43,7 +45,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, InputRouterDelegate {
         overlayPresentation.isFolderPickerOpen
     }
 
+    var isLibraryFoldersOpen: Bool {
+        overlayPresentation.isLibraryFoldersOpen
+    }
+
     private var returnToSettingsAfterScreensaver = false
+    private var folderPickerAppendsToLibrary = false
     private var hasRevealedLauncherUI = false
     private var saveStateTask: Task<Void, Never>?
 
@@ -207,6 +214,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, InputRouterDelegate {
         onboardingView.autoresizingMask = [.width, .height]
         launcherView.addSubview(onboardingView)
 
+        libraryFoldersView = LibraryFoldersView(frame: launcherView.bounds)
+        libraryFoldersView.autoresizingMask = [.width, .height]
+        launcherView.addSubview(libraryFoldersView)
+
         folderPickerView = FolderPickerView(frame: launcherView.bounds)
         folderPickerView.autoresizingMask = [.width, .height]
         launcherView.addSubview(folderPickerView)
@@ -227,8 +238,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, InputRouterDelegate {
             guard let self else { return false }
             return !screensaverView.isActive && !launchCoordinator.isGameRunning &&
                 !isLaunchActive && !isSettingsOpen && !isGameOptionsOpen &&
-                !isOnboardingOpen && !isFolderPickerOpen && !isQuitPromptOpen &&
-                !launcherView.isModalOpen
+                !isOnboardingOpen && !isFolderPickerOpen && !isLibraryFoldersOpen &&
+                !isQuitPromptOpen && !launcherView.isModalOpen
         }
         idleCoordinator.onIdleTimeout = { [weak self] in self?.presentScreensaver() }
         idleCoordinator.installActivityMonitor()
@@ -326,9 +337,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, InputRouterDelegate {
         controller.onReturnChord = { [weak self] in
             self?.midGameSession.handleReturnChord()
         }
+        controller.onHomeQuitHold = { [weak self] in
+            self?.homeQuitHoldOverlay.hide()
+            self?.midGameSession.handleHomeQuitHold()
+        }
+        controller.onHomeHoldStarted = { [weak self] in
+            guard let self, launchCoordinator.isGameRunning, config.homeQuitHoldEnabled else { return }
+            SoundFX.play(.longPress)
+            homeQuitHoldOverlay.show(
+                gameTitle: launchCoordinator.activeGame?.title ?? "",
+                holdSeconds: config.homeQuitHoldSeconds
+            )
+        }
+        controller.onHomeHoldEnded = { [weak self] in
+            self?.homeQuitHoldOverlay.hide()
+        }
         returnHotKey.onTriggered = { [weak self] in
             self?.midGameSession.handleReturnChord()
         }
+        launchCoordinator.gameLauncher.launchEnvProvider = { [weak self] in self?.homeQuitLaunchEnv() ?? [:] }
 
         launcherView.onSelectionChanged = { [weak self] game in
             guard let self else { return }
@@ -395,6 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, InputRouterDelegate {
             }
         }
         settingsView.onChooseCustomFolder = { [weak self] in self?.setFolderPickerOpen(true) }
+        settingsView.onManageLibraryFolders = { [weak self] in self?.setLibraryFoldersOpen(true) }
         settingsView.onPreviewScreensaver = { [weak self] in
             guard let self else { return }
             returnToSettingsAfterScreensaver = true
@@ -447,12 +475,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, InputRouterDelegate {
             rescanGames(playFeedback: true)
         }
 
+        libraryFoldersView.onAddFolder = { [weak self] in
+            guard let self else { return }
+            setFolderPickerOpen(true, appendsToLibrary: true)
+        }
+        libraryFoldersView.onRemoveFolder = { [weak self] index in
+            guard let self else { return }
+            config.removeDirectory(at: index)
+            config.save()
+            libraryFoldersView.refresh(config: config)
+            settingsView.syncConfig(config)
+            rescanGames(playFeedback: true)
+        }
+        libraryFoldersView.onClose = { [weak self] in self?.setLibraryFoldersOpen(false) }
+
         folderPickerView.onSelectFolder = { [weak self] url in
             guard let self else { return }
             setFolderPickerOpen(false)
             let home = FileManager.default.homeDirectoryForCurrentUser.path
             let path = url.path.hasPrefix(home) ? "~" + String(url.path.dropFirst(home.count)) : url.path
-            if isOnboardingOpen {
+            if folderPickerAppendsToLibrary {
+                config.addDirectory(path)
+                config.save()
+                libraryFoldersView.refresh(config: config)
+                settingsView.syncConfig(config)
+                rescanGames(playFeedback: true)
+            } else if isOnboardingOpen {
                 onboardingView.updateCustomFolder(path)
             } else if isSettingsOpen {
                 settingsView.updateGamesDir(path)
@@ -548,6 +596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, InputRouterDelegate {
         gameOptionsView.updateControllerStatus(status)
         onboardingView.updateControllerStatus(status)
         folderPickerView.updateControllerStatus(status)
+        libraryFoldersView.updateControllerStatus(status)
         screensaverView.updateControllerHint(status: status)
     }
 
@@ -598,16 +647,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, InputRouterDelegate {
         )
     }
 
-    private func setFolderPickerOpen(_ open: Bool) {
+    private func setFolderPickerOpen(_ open: Bool, appendsToLibrary: Bool = false) {
+        // The flag is only written on open; the picker callback reads it after the close call.
+        if open {
+            folderPickerAppendsToLibrary = appendsToLibrary
+        }
         overlayPresentation.setFolderPickerOpen(
             open, config: config, controllerStatus: controller.currentStatus(), folderPickerView: folderPickerView
         )
+    }
+
+    private func setLibraryFoldersOpen(_ open: Bool) {
+        overlayPresentation.setLibraryFoldersOpen(
+            open, config: config, controllerStatus: controller.currentStatus(),
+            libraryFoldersView: libraryFoldersView
+        )
+    }
+
+    /// nxLaunch owns the hold-to-quit; the runtime's version is off in every bundle — DM_HOME_QUIT=0 is honoured by runtimes of every age.
+    private func homeQuitLaunchEnv() -> [String: String] {
+        ["DM_HOME_QUIT": "0"]
     }
 
     private func applyConfigSideEffects() {
         SoundFX.isEnabled = config.soundsEnabled
         Haptics.isEnabled = config.hapticsEnabled
         controller.returnChordMode = config.returnChordMode
+        controller.homeQuitHoldEnabled = config.homeQuitHoldEnabled
+        controller.homeQuitHoldSeconds = config.homeQuitHoldSeconds
         if !config.pauseGameInBackground {
             launchCoordinator.unpauseActiveGame()
         }

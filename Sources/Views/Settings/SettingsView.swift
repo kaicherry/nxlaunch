@@ -12,6 +12,7 @@ final class SettingsView: NSView {
 
     enum Row: Int, CaseIterable {
         case gamesDir
+        case libraryFolders
         case onlyNxnative
         case onlineMetadata
         case rescanLibrary
@@ -26,14 +27,17 @@ final class SettingsView: NSView {
         case soundsEnabled
         case hapticsEnabled
         case showBatteryPercentage
+        case homeQuitHold
+        case homeQuitHoldSeconds
 
         var tab: Tab {
             switch self {
-            case .gamesDir, .onlyNxnative, .onlineMetadata, .rescanLibrary:
+            case .gamesDir, .libraryFolders, .onlyNxnative, .onlineMetadata, .rescanLibrary:
                 .library
             case .fullscreen, .backgroundStyle, .heroBackdrop, .screensaverTimeout, .screensaverStyle, .keepScreenAwake:
                 .appearance
-            case .returnChordMode, .pauseGameInBackground, .soundsEnabled, .hapticsEnabled, .showBatteryPercentage:
+            case .returnChordMode, .pauseGameInBackground, .soundsEnabled, .hapticsEnabled, .showBatteryPercentage,
+                 .homeQuitHold, .homeQuitHoldSeconds:
                 .controllers
             }
         }
@@ -41,6 +45,7 @@ final class SettingsView: NSView {
 
     var onConfigChanged: ((LauncherConfig, Bool) -> Void)?
     var onChooseCustomFolder: (() -> Void)?
+    var onManageLibraryFolders: (() -> Void)?
     var onRescanLibrary: (() -> Void)?
     var onPreviewScreensaver: (() -> Void)?
     var onClose: (() -> Void)?
@@ -550,6 +555,10 @@ final class SettingsView: NSView {
             SoundFX.play(.check)
             Haptics.play(.tick)
             onChooseCustomFolder?()
+        case .libraryFolders:
+            SoundFX.play(.check)
+            Haptics.play(.tick)
+            onManageLibraryFolders?()
         case .rescanLibrary:
             SoundFX.play(.check)
             Haptics.play(.tick)
@@ -558,14 +567,14 @@ final class SettingsView: NSView {
             SoundFX.play(.check)
             Haptics.play(.tick)
         case .onlyNxnative, .onlineMetadata, .pauseGameInBackground, .fullscreen, .heroBackdrop,
-             .keepScreenAwake, .soundsEnabled, .hapticsEnabled:
+             .keepScreenAwake, .soundsEnabled, .hapticsEnabled, .homeQuitHold:
             guard let result = SettingsConfigController.toggle(row: row, config: &config) else { return }
             SoundFX.play(result.sound)
             Haptics.play(result.sound == .blocked ? .bump : .tick)
             guard result.sound != .blocked else { return }
             refreshRows()
             onConfigChanged?(config, result.needsRescan)
-        case .showBatteryPercentage, .screensaverTimeout, .returnChordMode:
+        case .showBatteryPercentage, .screensaverTimeout, .returnChordMode, .homeQuitHoldSeconds:
             cycleCurrentRow(step: 1)
         case .screensaverStyle:
             SoundFX.play(.check)
@@ -624,14 +633,16 @@ final class SettingsView: NSView {
     private func confirmLabel(for row: Row?) -> String {
         switch row {
         case .onlyNxnative, .onlineMetadata, .pauseGameInBackground, .heroBackdrop, .keepScreenAwake,
-             .soundsEnabled, .hapticsEnabled:
+             .soundsEnabled, .hapticsEnabled, .homeQuitHold:
             "Toggle"
         case .rescanLibrary:
             "Rescan"
+        case .libraryFolders:
+            "Manage"
         case .screensaverStyle:
             "Preview"
         case .gamesDir, .fullscreen, .backgroundStyle, .screensaverTimeout, .showBatteryPercentage, .returnChordMode,
-             nil:
+             .homeQuitHoldSeconds, nil:
             "Cycle"
         }
     }
@@ -643,10 +654,16 @@ final class SettingsView: NSView {
         onConfigChanged?(config, true)
     }
 
+    /// Re-reads config after a change made outside Settings (library folder management).
+    func syncConfig(_ updated: LauncherConfig) {
+        config = updated
+        refreshRows()
+    }
+
     private func refreshRows(animated: Bool = true) {
-        let rawDir = config.gamesDir.first ?? "~/Applications/nxnative"
+        let rawDir = config.gamesDir.first
         rowViews[0].configure(
-            text: SettingsConfigController.displayLabel(for: rawDir),
+            text: rawDir.map { SettingsConfigController.displayLabel(for: $0) } ?? "None",
             steppable: true,
             selected: selectedRow == 0,
             onStep: { [weak self] step in
@@ -657,6 +674,11 @@ final class SettingsView: NSView {
                 self?.selectedRow = Row.gamesDir.rawValue
                 self?.confirmCurrentRow()
             }
+        )
+        let dirCount = config.gamesDir.count
+        rowViews[Row.libraryFolders.rawValue].configure(
+            text: dirCount == 0 ? "None" : (dirCount == 1 ? "1 folder" : "\(dirCount) folders"),
+            steppable: false, selected: selectedRow == Row.libraryFolders.rawValue
         )
         rowViews[Row.onlyNxnative.rawValue].configure(
             isOn: config.onlyNxnative, selected: selectedRow == Row.onlyNxnative.rawValue, animated: animated
@@ -738,6 +760,19 @@ final class SettingsView: NSView {
                 self?.cycleCurrentRow(step: step)
             }
         )
+        rowViews[Row.homeQuitHold.rawValue].configure(
+            isOn: config.homeQuitHoldEnabled, selected: selectedRow == Row.homeQuitHold.rawValue, animated: animated
+        )
+        rowViews[Row.homeQuitHoldSeconds.rawValue].configure(
+            text: String(format: "%.1f s", config.homeQuitHoldSeconds),
+            steppable: true,
+            selected: selectedRow == Row.homeQuitHoldSeconds.rawValue,
+            onStep: { [weak self] step in
+                self?.selectedRow = Row.homeQuitHoldSeconds.rawValue
+                self?.cycleCurrentRow(step: step)
+            }
+        )
+        rowViews[Row.homeQuitHoldSeconds.rawValue].setEnabled(config.homeQuitHoldEnabled)
     }
 }
 

@@ -9,6 +9,7 @@ enum Theme {
     static let subtleBorder = NSColor(white: 1.0, alpha: 0.10)
     static let lowBattery = NSColor(srgbRed: 1.0, green: 0.62, blue: 0.25, alpha: 1.0)
     static let chargingBattery = NSColor(srgbRed: 0.32, green: 0.86, blue: 0.50, alpha: 1.0)
+    static let alertRed = NSColor(srgbRed: 1.0, green: 0.27, blue: 0.23, alpha: 1.0)
 }
 
 extension NSColor {

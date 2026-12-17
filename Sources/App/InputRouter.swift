@@ -7,6 +7,7 @@ protocol InputRouterDelegate: AnyObject {
     var gameOptionsView: GameOptionsView! { get }
     var onboardingView: OnboardingView! { get }
     var folderPickerView: FolderPickerView! { get }
+    var libraryFoldersView: LibraryFoldersView! { get }
     var screensaverView: ScreensaverView! { get }
 
     var isQuitPromptOpen: Bool { get }
@@ -14,6 +15,7 @@ protocol InputRouterDelegate: AnyObject {
     var isGameOptionsOpen: Bool { get }
     var isOnboardingOpen: Bool { get }
     var isFolderPickerOpen: Bool { get }
+    var isLibraryFoldersOpen: Bool { get }
     var isLaunchActive: Bool { get }
 
     func recordUserActivity()
@@ -61,7 +63,7 @@ final class InputRouter {
                 return
             }
             guard !d.isLaunchActive, !d.isFolderPickerOpen, !d.isOnboardingOpen, !d.isGameOptionsOpen,
-                  !d.launcherView.isModalOpen
+                  !d.isLibraryFoldersOpen, !d.launcherView.isModalOpen
             else { return }
             if d.isQuitPromptOpen {
                 d.setQuitPrompt(false)
@@ -80,7 +82,7 @@ final class InputRouter {
                 return
             }
             guard !d.isLaunchActive, !d.isFolderPickerOpen, !d.isOnboardingOpen, !d.isQuitPromptOpen,
-                  !d.isSettingsOpen, !d.launcherView.isModalOpen
+                  !d.isSettingsOpen, !d.isLibraryFoldersOpen, !d.launcherView.isModalOpen
             else { return }
             d.setGameOptionsOpen(true)
         }
@@ -155,6 +157,13 @@ final class InputRouter {
             case .left: d.folderPickerView.goUp()
             case .right: d.folderPickerView.confirmCurrentRow()
             }
+        } else if d.isLibraryFoldersOpen {
+            switch dir {
+            case .up: d.libraryFoldersView.moveSelection(-1)
+            case .down: d.libraryFoldersView.moveSelection(1)
+            case .left: break
+            case .right: d.libraryFoldersView.confirmCurrentRow()
+            }
         } else if d.isOnboardingOpen {
             switch dir {
             case .up: d.onboardingView.moveSelection(-1)
@@ -188,6 +197,8 @@ final class InputRouter {
             d.screensaverView.handleConfirm()
         } else if d.isFolderPickerOpen {
             d.folderPickerView.confirmCurrentRow()
+        } else if d.isLibraryFoldersOpen {
+            d.libraryFoldersView.confirmCurrentRow()
         } else if d.isOnboardingOpen {
             d.onboardingView.confirmCurrentRow()
         } else if d.isSettingsOpen {
@@ -212,6 +223,8 @@ final class InputRouter {
             d.cancelActiveLaunch()
         } else if d.isFolderPickerOpen {
             d.folderPickerView.handleCancel()
+        } else if d.isLibraryFoldersOpen {
+            d.libraryFoldersView.handleCancel()
         } else if d.isOnboardingOpen {
             d.onboardingView.goBackOrSkip()
         } else if d.isSettingsOpen {
@@ -231,6 +244,9 @@ final class InputRouter {
         guard let d = delegate, !d.isLaunchActive else { return }
         if d.isFolderPickerOpen {
             d.folderPickerView.pageSelection(delta)
+            return
+        }
+        if d.isLibraryFoldersOpen {
             return
         }
         if d.isSettingsOpen {
@@ -283,6 +299,16 @@ final class InputRouter {
             case 53: d.folderPickerView.handleCancel()
             case 116: d.folderPickerView.pageSelection(-1)
             case 121: d.folderPickerView.pageSelection(1)
+            default: break
+            }
+            return
+        }
+        if d.isLibraryFoldersOpen {
+            switch keyCode {
+            case 126: d.libraryFoldersView.moveSelection(-1)
+            case 125: d.libraryFoldersView.moveSelection(1)
+            case 124, 36, 76: d.libraryFoldersView.confirmCurrentRow()
+            case 53: d.libraryFoldersView.handleCancel()
             default: break
             }
             return

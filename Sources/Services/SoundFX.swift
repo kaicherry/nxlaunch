@@ -19,6 +19,7 @@ enum SoundCue: String, CaseIterable {
     case loading
     case connect
     case disconnect
+    case longPress = "long-press"
     case reward
     case success
     case info

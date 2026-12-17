@@ -91,6 +91,11 @@ final class MidGameSessionCoordinator {
         context.launchCoordinator.resumeActiveGame()
     }
 
+    /// Holding Home quits: the runtime's own hold is off at launch, so this is the only handler; the launcher's Quit action is the same path.
+    func handleHomeQuitHold() {
+        quitActiveGame()
+    }
+
     func quitActiveGame() {
         guard let context,
               context.launchCoordinator.isGameRunning,
